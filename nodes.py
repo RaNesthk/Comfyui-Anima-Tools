@@ -889,6 +889,7 @@ NODE_DISPLAY_NAME_MAPPINGS = {
 }
 
 # ----------------- 后端持久化 API 路由 -----------------
+import asyncio
 import folder_paths
 from server import PromptServer
 from aiohttp import ClientSession, ClientTimeout, web
@@ -901,6 +902,8 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
+from .anima_character_database import load_character_data, load_json, sync_catalog, write_catalog
 
 SELECTOR_RANDOM_PROPERTY = "anima_selector_random"
 
@@ -1303,9 +1306,95 @@ async def get_my_tags_cover_api(request):
 ANIMADEX_CHARACTER_SEARCH_API = "https://animadex.net/api/characters/search"
 ANIMADEX_CHARACTER_THUMB_BASE = "https://blobs.animadex.net/Outputs/thumbs"
 ANIMADEX_PREVIEW_MAX_BYTES = 8 * 1024 * 1024
+ANIMADEX_EXPORT_TOKEN_ENV = "ANIMADEX_EXPORT_TOKEN"
+CHARACTER_DATABASE_CHECK_TTL = 6 * 60 * 60
 _animadex_character_cache = {}
 _animadex_character_cache_lock = threading.Lock()
 _animadex_character_cache_ttl = 60 * 60 * 12
+_character_database_sync_lock = threading.Lock()
+_character_database_last_check = None
+
+
+def _character_database_paths():
+    root = Path(folder_paths.get_user_directory()) / "anima_tools_character_database"
+    return (
+        root / "character_data.js",
+        root / "character_official_data.json",
+        root / "character_database_meta.json",
+    )
+
+
+def _bundled_character_database():
+    root = Path(__file__).resolve().parent / "js"
+    return (
+        load_character_data(root / "character_data.js"),
+        load_json(root / "character_official_data.json", {}),
+        load_json(root / "character_database_meta.json", {}),
+    )
+
+
+def _load_character_database_payload():
+    global _character_database_last_check
+
+    bundled_characters, bundled_official, bundled_meta = _bundled_character_database()
+    character_path, official_path, meta_path = _character_database_paths()
+    with _character_database_sync_lock:
+        if character_path.exists():
+            characters = load_character_data(character_path)
+            official = load_json(official_path, bundled_official)
+            meta = load_json(meta_path, bundled_meta)
+            has_user_catalog = True
+        else:
+            characters, official, meta = bundled_characters, bundled_official, bundled_meta
+            has_user_catalog = False
+
+        payload = {"success": True, "items": characters}
+        if has_user_catalog:
+            payload["official"] = official
+
+        token = str(os.environ.get(ANIMADEX_EXPORT_TOKEN_ENV) or "").strip()
+        if not token:
+            return payload
+        if (
+            _character_database_last_check is not None
+            and time.monotonic() - _character_database_last_check < CHARACTER_DATABASE_CHECK_TTL
+        ):
+            return payload
+        try:
+            characters, official, version, changed = sync_catalog(
+                token,
+                characters,
+                official,
+                meta.get("version"),
+                timeout=8,
+                attempts=1,
+            )
+            if changed:
+                write_catalog(character_path, official_path, meta_path, characters, official, version)
+                has_user_catalog = True
+                print(f"[Anima Tools] Updated character database to {version} ({len(characters)} characters)")
+            _character_database_last_check = time.monotonic()
+            payload["items"] = characters
+            if has_user_catalog:
+                payload["official"] = official
+        except (OSError, RuntimeError, ValueError, TimeoutError) as error:
+            print(f"[Anima Tools] Character database sync failed; using cached data: {error}")
+            payload["warning"] = str(error)
+        return payload
+
+
+@PromptServer.instance.routes.get("/anima-tools/character/database")
+async def get_character_database_api(request):
+    try:
+        payload = await asyncio.to_thread(_load_character_database_payload)
+        return web.json_response(payload, headers={"Cache-Control": "no-store"})
+    except (OSError, RuntimeError, ValueError, TypeError) as error:
+        print(f"[Anima Tools] Failed to load the character database: {error}")
+        return web.json_response(
+            {"success": False, "error": str(error)},
+            status=500,
+            headers={"Cache-Control": "no-store"},
+        )
 
 def _normalize_animadex_text(value: str) -> str:
     return " ".join(str(value or "").strip().lower().replace("_", " ").split())

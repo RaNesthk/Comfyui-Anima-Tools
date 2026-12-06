@@ -1,6 +1,24 @@
 import { t } from "./i18n.js";
 import { formatCount, normalizePromptToken, splitPromptTokens } from "./anima_selector_ui.js";
-import "./character_data.js";
+
+try {
+    const response = await fetch("/anima-tools/character/database", { cache: "no-store" });
+    if (!response.ok) throw new Error(`Character database request failed (${response.status})`);
+    const payload = await response.json();
+    if (!payload?.success || !Array.isArray(payload.items) || !payload.items.length) {
+        throw new Error(payload?.error || "Invalid character database response");
+    }
+    window.characterData = payload.items;
+    if (payload.official && typeof payload.official === "object") {
+        window.characterOfficialData = payload.official;
+    }
+    if (payload.warning) {
+        console.warn("[Anima Tools] Character database is using its last cached version", payload.warning);
+    }
+} catch (error) {
+    console.warn("[Anima Tools] Failed to load the local character database API; using the bundled copy", error);
+    await import("./character_data.js");
+}
 
 const SIDEBAR_STORAGE_KEY = "anima-char-selector-active-sidebar-category";
 const ATTRIBUTE_FILTERS = ["gender", "hair", "eye", "series"];

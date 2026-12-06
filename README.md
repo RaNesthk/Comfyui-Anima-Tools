@@ -78,7 +78,7 @@ git clone https://github.com/nregret/Comfyui-Anima-Tools.git
 </table>
 
 - **画师**：按作品数或字母排序，输出统一整理为 `@画师名`；每位画师有两张用 Anima 基础模型生成的样图，详情里可以切换。
-- **角色数据库**：GitHub Actions 每周从 AnimaDex 同步角色和作品数，并刷新现有角色的本地官方 Tags 缓存；新角色的官方 Tags 会在查看详情时按需加载。有变化时自动提交数据，也可在仓库 Actions 页手动运行同步。ComfyUI 插件仍需更新到新提交后才能使用更新后的本地数据库。
+- **角色数据库**：插件打开角色选择器时，会通过 AnimaDex 官方离线导出清单检查数据库版本（每 6 小时最多检查一次）；版本变化后才下载角色 CSV，并将更新保存到 `ComfyUI/user/anima_tools_character_database/`。需先在 [AnimaDex Account](https://animadex.net/account) 创建 Offline dataset export token，并将其作为 `ANIMADEX_EXPORT_TOKEN` 环境变量提供给 ComfyUI。GitHub Actions 也会每周同步仓库内的默认数据库；如需启用，请将同一 token 添加为 GitHub 仓库 `Settings → Secrets and variables → Actions` 中的 `ANIMADEX_EXPORT_TOKEN` secret。有变化时自动提交数据，也可手动运行同步；没有为本机配置 token 的安装需要更新插件以获取仓库内的新默认数据。此同步流程参考 [AnimaDex 离线目录导入说明](https://github.com/zetaneko/AnimaDex/blob/main/docs/import-from-site.md)。
 - **收藏与自定义**：收藏可以分组和加备注；服装、姿势、背景还能添加自己的条目。
 - **批量操作**：底部「清除已选」一键清空当前分类的已选内容，右上角「更多」菜单可以复制已选，分页栏可以输入页码直达。
 
