@@ -903,7 +903,14 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from .anima_character_database import load_character_data, load_json, sync_catalog, write_catalog
+from .anima_character_database import (
+    load_character_data,
+    load_export_token,
+    load_json,
+    save_export_token,
+    sync_catalog,
+    write_catalog,
+)
 
 SELECTOR_RANDOM_PROPERTY = "anima_selector_random"
 
@@ -1321,6 +1328,7 @@ def _character_database_paths():
         root / "character_data.js",
         root / "character_official_data.json",
         root / "character_database_meta.json",
+        root / "animadex_export_token",
     )
 
 
@@ -1337,7 +1345,7 @@ def _load_character_database_payload():
     global _character_database_last_check
 
     bundled_characters, bundled_official, bundled_meta = _bundled_character_database()
-    character_path, official_path, meta_path = _character_database_paths()
+    character_path, official_path, meta_path, token_path = _character_database_paths()
     with _character_database_sync_lock:
         if character_path.exists():
             characters = load_character_data(character_path)
@@ -1352,7 +1360,9 @@ def _load_character_database_payload():
         if has_user_catalog:
             payload["official"] = official
 
-        token = str(os.environ.get(ANIMADEX_EXPORT_TOKEN_ENV) or "").strip()
+        token = load_export_token(token_path) or str(os.environ.get(ANIMADEX_EXPORT_TOKEN_ENV) or "").strip()
+        payload["tokenConfigured"] = bool(token)
+        payload["version"] = meta.get("version")
         if not token:
             return payload
         if (
@@ -1383,6 +1393,43 @@ def _load_character_database_payload():
         return payload
 
 
+def _sync_character_database_with_token(token):
+    global _character_database_last_check
+
+    bundled_characters, bundled_official, bundled_meta = _bundled_character_database()
+    character_path, official_path, meta_path, token_path = _character_database_paths()
+    with _character_database_sync_lock:
+        if character_path.exists():
+            characters = load_character_data(character_path)
+            official = load_json(official_path, bundled_official)
+            meta = load_json(meta_path, bundled_meta)
+        else:
+            characters, official, meta = bundled_characters, bundled_official, bundled_meta
+
+        characters, official, version, changed = sync_catalog(
+            token,
+            characters,
+            official,
+            meta.get("version"),
+            timeout=8,
+            attempts=1,
+        )
+        if changed:
+            write_catalog(character_path, official_path, meta_path, characters, official, version)
+            print(f"[Anima Tools] Updated character database to {version} ({len(characters)} characters)")
+        save_export_token(token_path, token)
+        _character_database_last_check = time.monotonic()
+        payload = {
+            "success": True,
+            "items": characters,
+            "official": official,
+            "version": version,
+            "updated": changed,
+            "tokenConfigured": True,
+        }
+        return payload
+
+
 @PromptServer.instance.routes.get("/anima-tools/character/database")
 async def get_character_database_api(request):
     try:
@@ -1393,6 +1440,31 @@ async def get_character_database_api(request):
         return web.json_response(
             {"success": False, "error": str(error)},
             status=500,
+            headers={"Cache-Control": "no-store"},
+        )
+
+
+@PromptServer.instance.routes.post("/anima-tools/character/database/sync")
+async def sync_character_database_api(request):
+    try:
+        body = await request.json()
+    except (ValueError, json.JSONDecodeError):
+        return web.json_response({"success": False, "error": "Expected a JSON body"}, status=400)
+    token = body.get("token") if isinstance(body, dict) else None
+    if not isinstance(token, str) or not token.strip():
+        return web.json_response({"success": False, "error": "Enter an AnimaDex export token"}, status=400)
+    token = token.strip()
+    if len(token) > 4096:
+        return web.json_response({"success": False, "error": "The export token is too long"}, status=400)
+
+    try:
+        payload = await asyncio.to_thread(_sync_character_database_with_token, token)
+        return web.json_response(payload, headers={"Cache-Control": "no-store"})
+    except (OSError, RuntimeError, ValueError, TimeoutError) as error:
+        status = 401 if "token was rejected" in str(error).lower() else 502
+        return web.json_response(
+            {"success": False, "error": str(error)},
+            status=status,
             headers={"Cache-Control": "no-store"},
         )
 

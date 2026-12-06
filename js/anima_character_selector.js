@@ -1,6 +1,7 @@
 import { t } from "./i18n.js";
-import { formatCount, normalizePromptToken, splitPromptTokens } from "./anima_selector_ui.js";
+import { escapeHtml, formatCount, normalizePromptToken, openDialog, splitPromptTokens } from "./anima_selector_ui.js";
 
+let characterDatabaseTokenConfigured = false;
 try {
     const response = await fetch("/anima-tools/character/database", { cache: "no-store" });
     if (!response.ok) throw new Error(`Character database request failed (${response.status})`);
@@ -12,6 +13,7 @@ try {
     if (payload.official && typeof payload.official === "object") {
         window.characterOfficialData = payload.official;
     }
+    characterDatabaseTokenConfigured = Boolean(payload.tokenConfigured);
     if (payload.warning) {
         console.warn("[Anima Tools] Character database is using its last cached version", payload.warning);
     }
@@ -358,6 +360,60 @@ function characterSelectorConfig() {
             { label: t("Apply Trigger"), mode: "trigger" },
             { label: t("Apply Trigger + Tags"), mode: "tags", primary: true },
         ],
+        toolbarActions: [{
+            label: t("AnimaDex Account & Sync"),
+            icon: "user",
+            iconOnly: true,
+            run: tools => openDialog(tools.host, {
+                title: t("Connect your AnimaDex account"),
+                message: characterDatabaseTokenConfigured
+                    ? t("An export token is saved locally. Paste a new token to replace it and sync the character database.")
+                    : t("Register or sign in to AnimaDex, create an Offline dataset export token, then paste it below to fetch the latest public character database."),
+                body: `
+                    <p><a href="https://animadex.net/account" target="_blank" rel="noopener noreferrer">${escapeHtml(t("Open AnimaDex account and token settings"))}</a></p>
+                    <label class="anima-sel-field">
+                        <span>${escapeHtml(t("Offline dataset export token"))}</span>
+                        <input class="anima-sel-input" type="password" name="token" autocomplete="new-password" required>
+                    </label>
+                `,
+                confirmText: t("Save Token & Sync"),
+                cancelText: t("Cancel"),
+                onConfirm: async form => {
+                    const token = form.elements.token.value.trim();
+                    if (!token) {
+                        tools.toast(t("Paste your AnimaDex export token to continue."), "error");
+                        return false;
+                    }
+                    try {
+                        const response = await fetch("/anima-tools/character/database/sync", {
+                            method: "POST",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ token }),
+                        });
+                        const payload = await response.json();
+                        if (!response.ok || !payload?.success || !Array.isArray(payload.items)) {
+                            throw new Error(payload?.error || t("Could not sync the AnimaDex character database."));
+                        }
+                        data.splice(0, data.length, ...payload.items);
+                        window.characterData = data;
+                        if (payload.official && typeof payload.official === "object") {
+                            window.characterOfficialData = payload.official;
+                        }
+                        characterDatabaseTokenConfigured = true;
+                        tools.refresh();
+                        tools.toast(
+                            payload.updated
+                                ? t("Character database updated: {count} characters", { count: payload.items.length.toLocaleString() })
+                                : t("Character database is already up to date."),
+                        );
+                        return true;
+                    } catch (error) {
+                        tools.toast(error.message || t("Could not sync the AnimaDex character database."), "error");
+                        return false;
+                    }
+                },
+            }),
+        }],
         prepareApply: items => Promise.all(items.map(fetchOfficialCharacterData)),
         buildOutput: (items, mode) => {
             const parts = [];

@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -124,6 +125,15 @@ class CharacterDatabaseUpdateTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertEqual(request.get_header("X-export-token"), "sensitive-export-token")
         self.assertNotIn("sensitive-export-token", request.full_url)
+
+    def test_saved_export_token_is_persisted_with_private_permissions(self):
+        token_path = Path(self.temp_dir.name) / "user-data" / "animadex_export_token"
+        updater.save_export_token(token_path, "user-export-token")
+
+        self.assertEqual(updater.load_export_token(token_path), "user-export-token")
+        self.assertEqual(stat.S_IMODE(token_path.stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE(token_path.parent.stat().st_mode), 0o700)
+        self.assertEqual(updater.load_export_token(token_path.with_name("missing-token")), "")
 
     def test_unchanged_export_version_skips_csv_download(self):
         update_script.DATABASE_META.write_text('{"version":"2026-12-01"}', encoding="utf-8")
