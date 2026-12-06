@@ -911,6 +911,8 @@ from .anima_character_database import (
     sync_catalog,
     write_catalog,
 )
+from .anima_character_previews import cache_path as character_preview_cache_path
+from .anima_character_previews import compress_to_webp, save_cached_preview
 
 SELECTOR_RANDOM_PROPERTY = "anima_selector_random"
 
@@ -1597,7 +1599,11 @@ async def _read_remote_preview(session, source_url: str):
     except Exception:
         return None
 
-async def _proxy_remote_previews(source_urls: list[str], preview_kind: str):
+def _cache_character_preview(cache_dir: Path, cache_key: str, image_data: bytes) -> Path:
+    return save_cached_preview(cache_dir, cache_key, compress_to_webp(image_data))
+
+
+async def _proxy_remote_previews(source_urls: list[str], preview_kind: str, cache_dir: Path, cache_key: str):
     try:
         timeout = ClientTimeout(total=15)
         headers = {
@@ -1612,10 +1618,16 @@ async def _proxy_remote_previews(source_urls: list[str], preview_kind: str):
                     break
             else:
                 return web.Response(status=404)
+        if preview_kind == "character":
+            cached_path = await asyncio.to_thread(_cache_character_preview, cache_dir, cache_key, image_data)
+            return web.FileResponse(
+                cached_path,
+                headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            )
         return web.Response(
             body=image_data,
             content_type=content_type,
-            headers={"Cache-Control": "public, max-age=604800, immutable"},
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
     except Exception as e:
         print(f"[Anima Tools] Error proxying AnimaDex {preview_kind} preview: {e}")
@@ -1629,7 +1641,17 @@ async def get_character_preview_api(request):
         return web.Response(status=400)
     if len(name) > 160 or len(copyright) > 160:
         return web.Response(status=400)
+    cache_key = _animadex_character_cache_key(name, copyright)
+    cache_dir = Path(folder_paths.get_user_directory()) / "anima_tools_character_database" / "previews"
+    cached_path = character_preview_cache_path(cache_dir, cache_key)
+    if cached_path.is_file():
+        return web.FileResponse(
+            cached_path,
+            headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        )
     return await _proxy_remote_previews(
         [_animadex_character_preview_url(name, copyright)],
         "character",
+        cache_dir,
+        cache_key,
     )

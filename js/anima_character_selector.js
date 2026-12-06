@@ -1,5 +1,6 @@
 import { t } from "./i18n.js";
 import { escapeHtml, formatCount, normalizePromptToken, openDialog, splitPromptTokens } from "./anima_selector_ui.js";
+import { getEntryPreviewUrl } from "./anima_prompt_composer_preview.js";
 
 let characterDatabaseTokenConfigured = false;
 try {
@@ -320,7 +321,7 @@ function characterSelectorConfig() {
         }),
         initialSelection: () => [],
         matches: (item, query) => String(item.name || "").toLowerCase().includes(query) || String(item.copyright || "").toLowerCase().includes(query),
-        imageUrls: item => [`https://blobs.animadex.net/Outputs/thumbs/${encodeURIComponent(item.copyright ? `${item.name}, ${item.copyright}` : item.name)}.webp`],
+        imageUrls: item => [getEntryPreviewUrl({ section: "character", title: item.name, subtitle: item.copyright })],
         card: item => ({
             title: formatTitle(item.name),
             meta: formatTitle(item.copyright),
