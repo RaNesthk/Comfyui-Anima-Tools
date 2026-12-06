@@ -135,6 +135,21 @@ class CharacterDatabaseUpdateTests(unittest.TestCase):
 
         self.assertIn("Check your internet connection, DNS", str(raised.exception))
 
+    def test_connection_reset_retries_then_reports_the_host(self):
+        reset = updater.urllib.error.URLError(ConnectionResetError(10054, "connection reset"))
+        with patch.object(
+            updater.urllib.request,
+            "urlopen",
+            side_effect=[reset, io.BytesIO(b'{"version":"2026-12-01"}')],
+        ) as urlopen:
+            manifest = updater.fetch_manifest("test-export-token", timeout=1, attempts=2)
+        self.assertEqual(manifest, {"version": "2026-12-01"})
+        self.assertEqual(urlopen.call_count, 2)
+
+        with patch.object(updater.urllib.request, "urlopen", side_effect=reset):
+            with self.assertRaisesRegex(RuntimeError, "HTTPS connection to animadex.net was reset"):
+                updater.fetch_manifest("test-export-token", timeout=1, attempts=1)
+
     def test_manifest_callback_runs_before_csv_download(self):
         on_manifest_valid = Mock()
         with patch.object(updater, "fetch_manifest", return_value=self.manifest), patch.object(

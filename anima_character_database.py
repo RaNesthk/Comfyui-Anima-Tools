@@ -155,6 +155,18 @@ def _read_url(url: str, headers: dict[str, str], label: str, timeout: int, attem
                 raise RuntimeError(
                     f"Cannot resolve {host}. Check your internet connection, DNS, VPN, proxy, or firewall, then retry."
                 ) from error
+            reason = error.reason
+            reset = (
+                isinstance(reason, ConnectionResetError)
+                or getattr(reason, "winerror", None) == 10054
+                or "10054" in str(reason)
+            )
+            if reset and attempt == attempts - 1:
+                host = urllib.parse.urlsplit(url).hostname or "Animadex"
+                raise RuntimeError(
+                    f"The HTTPS connection to {host} was reset. Check your VPN, proxy, firewall, or network filtering, "
+                    "then retry."
+                ) from error
             if attempt == attempts - 1:
                 raise
         except TimeoutError:

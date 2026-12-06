@@ -1419,13 +1419,15 @@ def _sync_character_database_with_token(token):
                 characters,
                 official,
                 meta.get("version"),
-                timeout=8,
-                attempts=1,
+                timeout=10,
+                attempts=3,
                 on_manifest_valid=save_verified_token,
             )
         except (OSError, RuntimeError, ValueError, TimeoutError) as error:
-            if manifest_verified and "cannot resolve " in str(error).lower():
-                raise RuntimeError(f"{error} Your token was verified and saved; retry after fixing DNS.") from error
+            message = str(error).lower()
+            reset = "connection to " in message and "was reset" in message
+            if manifest_verified and ("cannot resolve " in message or reset):
+                raise RuntimeError(f"{error} Your token was verified and saved; retry after fixing connectivity.") from error
             raise
         if changed:
             write_catalog(character_path, official_path, meta_path, characters, official, version)
