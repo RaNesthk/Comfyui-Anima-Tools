@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import socket
 import time
 import urllib.error
 import urllib.parse
@@ -147,7 +148,16 @@ def _read_url(url: str, headers: dict[str, str], label: str, timeout: int, attem
                 raise RuntimeError("Animadex has not published the catalogue export yet.") from error
             if attempt == attempts - 1 or error.code < 500 and error.code != 429:
                 raise RuntimeError(f"Animadex {label} request failed with HTTP {error.code}") from error
-        except (urllib.error.URLError, TimeoutError):
+        except urllib.error.URLError as error:
+            if isinstance(error.reason, socket.gaierror) or "getaddrinfo" in str(error.reason).lower():
+                host = urllib.parse.urlsplit(url).hostname or "animadex.net"
+                raise RuntimeError(
+                    f"Cannot resolve {host}. Check your internet connection, DNS, VPN, proxy, or firewall, then retry. "
+                    "The token was not saved."
+                ) from error
+            if attempt == attempts - 1:
+                raise
+        except TimeoutError:
             if attempt == attempts - 1:
                 raise
         time.sleep(2**attempt)

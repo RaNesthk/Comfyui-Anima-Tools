@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import stat
 import sys
 import tempfile
@@ -125,6 +126,14 @@ class CharacterDatabaseUpdateTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertEqual(request.get_header("X-export-token"), "sensitive-export-token")
         self.assertNotIn("sensitive-export-token", request.full_url)
+
+    def test_dns_failure_reports_connectivity_instead_of_token_failure(self):
+        error = updater.urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
+        with patch.object(updater.urllib.request, "urlopen", side_effect=error):
+            with self.assertRaisesRegex(RuntimeError, "Cannot resolve animadex.net") as raised:
+                updater.fetch_manifest("test-export-token", timeout=1, attempts=1)
+
+        self.assertIn("The token was not saved", str(raised.exception))
 
     def test_saved_export_token_is_persisted_with_private_permissions(self):
         token_path = Path(self.temp_dir.name) / "user-data" / "animadex_export_token"
