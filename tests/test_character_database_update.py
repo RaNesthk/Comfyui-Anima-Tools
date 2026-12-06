@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -133,7 +133,25 @@ class CharacterDatabaseUpdateTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Cannot resolve animadex.net") as raised:
                 updater.fetch_manifest("test-export-token", timeout=1, attempts=1)
 
-        self.assertIn("The token was not saved", str(raised.exception))
+        self.assertIn("Check your internet connection, DNS", str(raised.exception))
+
+    def test_manifest_callback_runs_before_csv_download(self):
+        on_manifest_valid = Mock()
+        with patch.object(updater, "fetch_manifest", return_value=self.manifest), patch.object(
+            updater,
+            "fetch_character_csv",
+            side_effect=RuntimeError("Cannot resolve blobs.animadex.net"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Cannot resolve blobs.animadex.net"):
+                updater.sync_catalog(
+                    "test-export-token",
+                    [],
+                    {},
+                    None,
+                    on_manifest_valid=on_manifest_valid,
+                )
+
+        on_manifest_valid.assert_called_once_with()
 
     def test_saved_export_token_is_persisted_with_private_permissions(self):
         token_path = Path(self.temp_dir.name) / "user-data" / "animadex_export_token"

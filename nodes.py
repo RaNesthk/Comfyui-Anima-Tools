@@ -1406,18 +1406,30 @@ def _sync_character_database_with_token(token):
         else:
             characters, official, meta = bundled_characters, bundled_official, bundled_meta
 
-        characters, official, version, changed = sync_catalog(
-            token,
-            characters,
-            official,
-            meta.get("version"),
-            timeout=8,
-            attempts=1,
-        )
+        manifest_verified = False
+
+        def save_verified_token():
+            nonlocal manifest_verified
+            save_export_token(token_path, token)
+            manifest_verified = True
+
+        try:
+            characters, official, version, changed = sync_catalog(
+                token,
+                characters,
+                official,
+                meta.get("version"),
+                timeout=8,
+                attempts=1,
+                on_manifest_valid=save_verified_token,
+            )
+        except (OSError, RuntimeError, ValueError, TimeoutError) as error:
+            if manifest_verified and "cannot resolve " in str(error).lower():
+                raise RuntimeError(f"{error} Your token was verified and saved; retry after fixing DNS.") from error
+            raise
         if changed:
             write_catalog(character_path, official_path, meta_path, characters, official, version)
             print(f"[Anima Tools] Updated character database to {version} ({len(characters)} characters)")
-        save_export_token(token_path, token)
         _character_database_last_check = time.monotonic()
         payload = {
             "success": True,

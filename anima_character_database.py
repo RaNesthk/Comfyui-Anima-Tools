@@ -11,6 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
+from typing import Callable
 
 
 EXPORT_MANIFEST_URL = "https://animadex.net/api/export/manifest"
@@ -152,8 +153,7 @@ def _read_url(url: str, headers: dict[str, str], label: str, timeout: int, attem
             if isinstance(error.reason, socket.gaierror) or "getaddrinfo" in str(error.reason).lower():
                 host = urllib.parse.urlsplit(url).hostname or "animadex.net"
                 raise RuntimeError(
-                    f"Cannot resolve {host}. Check your internet connection, DNS, VPN, proxy, or firewall, then retry. "
-                    "The token was not saved."
+                    f"Cannot resolve {host}. Check your internet connection, DNS, VPN, proxy, or firewall, then retry."
                 ) from error
             if attempt == attempts - 1:
                 raise
@@ -283,6 +283,7 @@ def sync_catalog(
     current_version: str | None,
     timeout: int = 60,
     attempts: int = 3,
+    on_manifest_valid: Callable[[], None] | None = None,
 ) -> tuple[list[dict], dict, str, bool]:
     manifest = fetch_manifest(token, timeout=timeout, attempts=attempts)
     version = str(manifest.get("version") or "").strip()
@@ -291,6 +292,9 @@ def sync_catalog(
     csv_url = csv_info.get("characters") if isinstance(csv_info, dict) else None
     if not version or not isinstance(csv_url, str) or not r2_base:
         raise RuntimeError("Animadex export manifest is missing its version or character CSV URL")
+
+    if on_manifest_valid is not None:
+        on_manifest_valid()
 
     if current_version == version:
         return old_characters, old_official, version, False
