@@ -121,15 +121,29 @@ class CharacterDatabaseUpdateTests(unittest.TestCase):
 
     def test_manifest_token_is_sent_only_in_the_authorization_header(self):
         response = io.BytesIO(b'{"version":"2026-12-01"}')
-        with patch.object(updater.urllib.request, "urlopen", return_value=response) as urlopen:
+        with patch.object(updater, "_open_url", return_value=response) as urlopen:
             self.assertEqual(updater.fetch_manifest("sensitive-export-token"), {"version": "2026-12-01"})
         request = urlopen.call_args.args[0]
         self.assertEqual(request.get_header("X-export-token"), "sensitive-export-token")
         self.assertNotIn("sensitive-export-token", request.full_url)
 
+    def test_https_connection_prefers_ipv4_but_keeps_hostname(self):
+        addresses = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("172.67.158.11", 443))]
+        with patch.object(updater.socket, "getaddrinfo", return_value=addresses) as resolve, patch.object(
+            updater.socket,
+            "create_connection",
+            return_value=object(),
+        ) as connect:
+            updater._create_ipv4_connection(("blobs.animadex.net", 443), 8)
+
+        resolve.assert_called_once_with("blobs.animadex.net", 443, socket.AF_INET, socket.SOCK_STREAM)
+        connect.assert_called_once_with(("172.67.158.11", 443), 8, None)
+        connection = updater._IPv4HTTPSConnection("blobs.animadex.net", 443)
+        self.assertEqual(connection.host, "blobs.animadex.net")
+
     def test_dns_failure_reports_connectivity_instead_of_token_failure(self):
         error = updater.urllib.error.URLError(socket.gaierror(11001, "getaddrinfo failed"))
-        with patch.object(updater.urllib.request, "urlopen", side_effect=error):
+        with patch.object(updater, "_open_url", side_effect=error):
             with self.assertRaisesRegex(RuntimeError, "Cannot resolve animadex.net") as raised:
                 updater.fetch_manifest("test-export-token", timeout=1, attempts=1)
 
@@ -138,21 +152,21 @@ class CharacterDatabaseUpdateTests(unittest.TestCase):
     def test_connection_reset_retries_then_reports_the_host(self):
         reset = updater.urllib.error.URLError(ConnectionResetError(10054, "connection reset"))
         with patch.object(updater.time, "sleep"), patch.object(
-            updater.urllib.request,
-            "urlopen",
+            updater,
+            "_open_url",
             side_effect=[reset, io.BytesIO(b'{"version":"2026-12-01"}')],
         ) as urlopen:
             manifest = updater.fetch_manifest("test-export-token", timeout=1, attempts=2)
         self.assertEqual(manifest, {"version": "2026-12-01"})
         self.assertEqual(urlopen.call_count, 2)
 
-        with patch.object(updater.urllib.request, "urlopen", side_effect=reset):
+        with patch.object(updater, "_open_url", side_effect=reset):
             with self.assertRaisesRegex(RuntimeError, "HTTPS connection to animadex.net was reset"):
                 updater.fetch_manifest("test-export-token", timeout=1, attempts=1)
 
         with patch.object(updater.time, "sleep"), patch.object(
-            updater.urllib.request,
-            "urlopen",
+            updater,
+            "_open_url",
             side_effect=[ConnectionResetError(10054, "connection reset"), io.BytesIO(b'{"version":"2026-12-01"}')],
         ) as urlopen:
             manifest = updater.fetch_manifest("test-export-token", timeout=1, attempts=2)

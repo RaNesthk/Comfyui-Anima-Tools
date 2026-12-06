@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import http.client
 import io
 import json
 import os
@@ -51,6 +52,40 @@ EYE_TAGS = {
     "purple eyes": "purple",
     "green eyes": "green",
 }
+
+
+def _create_ipv4_connection(address, timeout, source_address=None):
+    host, port = address
+    try:
+        addresses = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except socket.gaierror:
+        return socket.create_connection(address, timeout, source_address)
+
+    last_error = None
+    for family, socktype, protocol, _, sockaddr in addresses:
+        try:
+            return socket.create_connection((sockaddr[0], port), timeout, source_address)
+        except OSError as error:
+            last_error = error
+    if last_error:
+        raise last_error
+    raise OSError(f"No IPv4 address found for {host}")
+
+
+class _IPv4HTTPSConnection(http.client.HTTPSConnection):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._create_connection = _create_ipv4_connection
+
+
+class _IPv4HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_IPv4HTTPSConnection, request, context=self._context)
+
+
+def _open_url(request, timeout):
+    opener = urllib.request.build_opener(_IPv4HTTPSHandler())
+    return opener.open(request, timeout=timeout)
 
 
 def normalize(value: str | None) -> str:
@@ -137,7 +172,7 @@ def _read_url(url: str, headers: dict[str, str], label: str, timeout: int, attem
     )
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with _open_url(request, timeout=timeout) as response:
                 body = response.read(MAX_EXPORT_BYTES + 1)
             if len(body) > MAX_EXPORT_BYTES:
                 raise RuntimeError(f"Animadex {label} exceeds the {MAX_EXPORT_BYTES}-byte limit")
