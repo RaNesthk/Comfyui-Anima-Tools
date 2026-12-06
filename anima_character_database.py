@@ -172,6 +172,15 @@ def _read_url(url: str, headers: dict[str, str], label: str, timeout: int, attem
         except TimeoutError:
             if attempt == attempts - 1:
                 raise
+        except OSError as error:
+            if not isinstance(error, ConnectionResetError) and getattr(error, "winerror", None) != 10054:
+                raise
+            if attempt == attempts - 1:
+                host = urllib.parse.urlsplit(url).hostname or "Animadex"
+                raise RuntimeError(
+                    f"The HTTPS connection to {host} was reset. Check your VPN, proxy, firewall, or network filtering, "
+                    "then retry."
+                ) from error
         time.sleep(2**attempt)
     raise RuntimeError(f"Failed to fetch Animadex {label}")
 
