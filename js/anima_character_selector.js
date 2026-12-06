@@ -157,7 +157,7 @@ function getPopularCopyrights(data) {
     data.forEach(item => {
         if (item.copyright) counts.set(item.copyright, (counts.get(item.copyright) || 0) + 1);
     });
-    return [...counts].sort((a, b) => b[1] - a[1]).slice(0, 30);
+    return [...counts].sort((a, b) => b[1] - a[1]);
 }
 
 function countBy(data, field) {
